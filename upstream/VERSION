@@ -1,0 +1,1 @@
+zstd v1.6.0 (f51e6be603b4a801bff221f18929e93bd8d0eff5, zstd-1.6.0.tar.gz SHA-256 2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8), from lib/: common, compress, decompress, zstd.h and zstd_errors.h, and LICENSE, copied unmodified.
