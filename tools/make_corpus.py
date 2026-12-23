@@ -5,7 +5,7 @@ not change without a reason: this records where they came from.
 usage: tools/make_corpus.py
 
 Needs the zstd command (1.6.0 was used), volamos, and the 68000 build with its
-tests (tools/amiga-make all; third_party/xpk)."""
+tests (tools/amiga-make CPU=68000 all; third_party/xpk)."""
 import os
 import shutil
 import struct

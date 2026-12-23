@@ -3,3 +3,4 @@ tests/corpus/*.bin -text
 tests/corpus/*.zst -text
 tests/corpus/*.dict -text
 tests/corpus/*.xpk -text
+tests/bench.dat -text

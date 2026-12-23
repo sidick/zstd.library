@@ -3,13 +3,15 @@ zstd.library: Zstandard 1.6.0 as a shared library, with an XPK packer
 What has been tested
 
   Everything so far has been tested in emulators, not on a real Amiga. Both
-  libraries pass their tests under volamos, as a 68000, 68020, 68040 and
-  68060, with the real xpkmaster.library. zstd.library has also run under
+  libraries pass their tests under volamos, as a 68020, 68040 and 68060,
+  with the real xpkmaster.library. zstd.library has also run under
   Copperline with its AROS ROM, and on an A1200 with the Kickstart 3.2 ROM.
   They are written for Kickstart 2.0 and up, but no real Kickstart older
   than 3.2 has been tried.
 
 Is it for your Amiga?
+
+  It needs a 68020 or better, and does not open on anything older.
 
   Zstandard packs much better than LZ4 but takes far more work. It suits
   a 68040 or 68060, or a fast emulated CPU such as a PiStorm. A slower Amiga
@@ -20,17 +22,8 @@ Is it for your Amiga?
 
 Installing
 
-  Choose the directory for your CPU:
-
-    Libs-68000   any Amiga
-    Libs-68020   68020, 68030, 68040 and 68060: faster
-
-  Copy zstd.library from it to LIBS:
-  If you use XPK, copy compressors/xpkZSTD.library to LIBS:compressors/
-
-  Both builds do the same and make the same packed data. The 68020 build does
-  not open on a 68000 or 68010. "Version zstd.library FULL" shows which build
-  it is.
+  Copy Libs/zstd.library to LIBS:
+  If you use XPK, copy Libs/compressors/xpkZSTD.library to LIBS:compressors/
 
   xpkZSTD.library needs zstd.library, and XPK's xpkmaster.library, which is
   not in this archive.
@@ -72,6 +65,12 @@ Writing programs
 
   Docs/benchmarks.md has speeds for several CPUs, all from emulators, and says
   how far to trust them.
+
+Timing your Amiga
+
+  The Bench directory has a benchmark that takes a few minutes. Results from
+  real machines are very welcome, PiStorms above all, as there are none yet.
+  Bench/BENCH.txt says how to run it and where to send the results.
 
 Licence
 

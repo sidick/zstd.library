@@ -1,13 +1,10 @@
-/* Times zstd.library at the settings the XPK packer uses. It runs on emulated
- * and real Amigas (Kickstart 2.0 up):
- *   bench [LIBRARY] [CACHES]   default zstd.library; needs bench.dat beside it
- * With CACHES it turns the CPU's caches on for the run, for a machine started
- * without SetPatch. It otherwise leaves them as they are.
- * tools/bench.py makes bench.dat and runs this under Copperline. Lines that
- * start with "#" describe the machine, the others are
- *   name, bytes in, bytes out, pack time, unpack time
- * in units of 16 E-clock ticks: 32 bits of single ticks are only 100 minutes,
- * and level 19 can take longer. */
+/* Times zstd.library at the levels the XPK packer uses, on emulated and real
+ * Amigas (Kickstart 2.0 up). bench.dat must be in the current directory.
+ *   bench [LIBRARY] [CACHES] [QUICK]
+ * LIBRARY is another file than zstd.library. CACHES turns the CPU's caches on
+ * for the run, for a machine started without SetPatch. QUICK leaves out level 19.
+ * Ctrl-C stops it. release/BENCH.txt is the guide for users, and tools/bench.py
+ * runs this in emulators and reads its output. */
 #include <string.h>
 #include <exec/execbase.h>
 #include <exec/memory.h>
@@ -24,22 +21,32 @@ extern struct ExecBase *SysBase;
 struct Library *ZSTDBase;
 struct Device *TimerBase;
 
-static const struct { const char *name; int level; } sets[] = {
-    { "fast5", -5 }, { "level1", 1 }, { "level3", 3 },
-    { "level7", 7 }, { "level9", 9 }, { "level19", 19 }
-};
-#define SETS (sizeof sets / sizeof *sets)
+static const int levels[] = { -5, 1, 3, 7, 9, 19 };
+#define LEVELS (sizeof levels / sizeof *levels)
 
 /* dos.library's output: printf() would need the maths libraries. Every number
  * is a longword. */
 #define say(fmt, ...) do { LONG a_[] = { __VA_ARGS__ }; \
-    VPrintf((CONST_STRPTR)(fmt), a_); } while (0)
+    VPrintf((CONST_STRPTR)(fmt), a_); Flush(Output()); } while (0)
 
-static unsigned long long now(ULONG *rate)
+typedef unsigned long long ticks;
+
+static ULONG rate;                  /* E-clock ticks in a second */
+static ticks now(void)
 {
     struct EClockVal e;
-    *rate = ReadEClock(&e);
-    return (unsigned long long)e.ev_hi << 32 | e.ev_lo;
+    rate = ReadEClock(&e);
+    return (ticks)e.ev_hi << 32 | e.ev_lo;
+}
+
+static int stopped(void)
+{
+    static int stop;
+    if (!stop && (SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C)) {
+        say("*** stopped\n", 0);
+        stop = 1;
+    }
+    return stop;
 }
 
 /* movec cacr,d0; rte. Supervisor() calls it. The bits differ between CPUs. */
@@ -52,9 +59,14 @@ static void say_cpu(void)
 {
     static const char *const names[] = { "68060.library", "68040.library", "mmu.library" };
     ULONG cacr = CacheControl(0, 0), i;
-    if (SysBase->AttnFlags & AFF_68020)
-        say("# CACR register %08lx\n", Supervisor((ULONG (*)())(ULONG)read_cacr));
-    say("# data cache %s, copyback %s\n", (LONG)(cacr & CACRF_EnableD ? "on" : "off"),
+    UWORD attn = SysBase->AttnFlags;
+    say("CPU: %s (flags %04lx), exec %ld.%ld\n",
+        (LONG)(attn & 0x80 ? "68060" : attn & AFF_68040 ? "68040" : attn & AFF_68030 ? "68030" :
+               attn & AFF_68020 ? "68020" : attn & AFF_68010 ? "68010" : "68000"),
+        attn, SysBase->LibNode.lib_Version, SysBase->LibNode.lib_Revision);
+    if (attn & AFF_68020)
+        say("CACR register: %08lx\n", Supervisor((ULONG (*)())(ULONG)read_cacr));
+    say("data cache %s, copyback %s\n", (LONG)(cacr & CACRF_EnableD ? "on" : "off"),
         (LONG)(cacr & CACRF_CopyBack ? "on" : "off"));
     for (i = 0; i < sizeof names / sizeof *names; i++) {
         struct Library *lib;
@@ -63,95 +75,133 @@ static void say_cpu(void)
         lib = (struct Library *)FindName(&SysBase->LibList, (CONST_STRPTR)names[i]);
         if (lib) { version = lib->lib_Version; revision = lib->lib_Revision; }
         Permit();
-        if (lib) say("# %s %ld.%ld is loaded\n", (LONG)names[i], version, revision);
-        else say("# %s is not loaded\n", (LONG)names[i]);
+        if (lib) say("%s %ld.%ld\n", (LONG)names[i], version, revision);
     }
+}
+
+/* Speed in hundredths of a KB/s. */
+static ULONG speed(ULONG bytes, ticks t) { return t ? (ticks)bytes * 100 * rate / 1024 / t : 0; }
+
+static char *src, *dst, *back;
+static ULONG cap;
+
+/* Whether bench.dat is whole and the right one: other data has other speeds. */
+static int data_ok(BPTR f)
+{
+    ULONG n, i, chunks = 0, a = 0, b = 0;
+    while (Read(f, &n, 4) == 4) {
+        if (n != CHUNK || Read(f, src, n) != (LONG)n) return 0;
+        for (i = 0; i < n; i++) b += a += (UBYTE)src[i];
+        chunks++;
+    }
+    return chunks == 2 && b == 0x9dd97e18UL;
+}
+
+/* All of the data at one level. Each call is repeated for half a second, so that
+ * a fast machine is timed well too. 0: a level with no result; -1: give up. */
+static int run_level(BPTR f, int level)
+{
+    ZSTD_CCtx *cc = ZSTD_createCCtx();
+    ZSTD_DCtx *dc = ZSTD_createDCtx();
+    ULONG n, in = 0, out = 0, permille, p, u;
+    ticks pack = 0, unpack = 0, start, t;
+    int rc = 1;
+
+    say("level %3ld: ", level);
+    if (!cc || !dc) { say("not enough memory\n", 0); rc = 0; }
+    Seek(f, 0, OFFSET_BEGINNING);
+    while (rc > 0 && Read(f, &n, 4) == 4 && n <= CHUNK && Read(f, src, n) == (LONG)n) {
+        size_t packed, len;
+        ULONG times = 0;
+        start = now();
+        do {
+            packed = ZSTD_compressCCtx(cc, dst, cap, src, n, level);
+            times++;
+            t = now() - start;
+        } while (!ZSTD_isError(packed) && t < rate / 2);
+        if (ZSTD_isError(packed)) {                       /* on a small machine */
+            say("%s\n", (LONG)ZSTD_getErrorName(packed));
+            rc = 0;
+            break;
+        }
+        pack += t / times;
+        if (stopped()) { rc = -1; break; }
+        memset(back, 0, n);
+        times = 0;
+        start = now();
+        do {
+            len = ZSTD_decompressDCtx(dc, back, n, dst, packed);
+            times++;
+            t = now() - start;
+        } while (!ZSTD_isError(len) && t < rate / 2);
+        unpack += t / times;
+        if (len != n || memcmp(src, back, n)) { say("WRONG DATA\n", 0); rc = -1; break; }
+        in += n;
+        out += packed;
+        if (stopped()) { rc = -1; break; }
+    }
+    if (rc > 0 && in != 2 * CHUNK) { say("cannot read bench.dat\n", 0); rc = -1; }
+    if (rc > 0) {
+        permille = 1000 - (out * 125 + in / 16) / (in / 8);      /* below 32 bits */
+        p = speed(in, pack);
+        u = speed(in, unpack);
+        say("saves %ld.%ld%%, packs %lu.%02lu KB/s, unpacks %lu.%02lu KB/s, memory %lu + %lu KB\n",
+            permille / 10, permille % 10, p / 100, p % 100, u / 100, u % 100,
+            ZSTD_sizeof_CCtx(cc) >> 10, ZSTD_sizeof_DCtx(dc) >> 10);
+    }
+    ZSTD_freeDCtx(dc);
+    ZSTD_freeCCtx(cc);
+    return rc;
 }
 
 int main(int argc, char **argv)
 {
     static struct timerequest req;
-    static struct { ULONG in, out; unsigned long long pack, unpack; } sum[SETS];
-    static UBYTE failed[SETS];
-    ULONG rate = 0, n, i, cap, copied = 0, copyticks = 0;
-    unsigned long long t0, t1, t2;
-    char *src, *dst, *back;
-    ZSTD_CCtx *cc;
-    ZSTD_DCtx *dc;
+    const ULONG caches = CACRF_EnableI | CACRF_EnableD | CACRF_IBE | CACRF_DBE | CACRF_CopyBack;
+    LONG args[3] = { 0, 0, 0 };                           /* LIBRARY, CACHES, QUICK */
+    struct RDArgs *rd;
+    ULONG i, before = 0;
     int rc = 20;
-    ULONG caches = CACRF_EnableI | CACRF_EnableD | CACRF_IBE | CACRF_DBE | CACRF_CopyBack, before = 0;
-    BPTR f;
+    BPTR f = 0;
 
-    ZSTDBase = OpenLibrary((CONST_STRPTR)(argc > 1 ? argv[1] : "zstd.library"), 1);
-    if (!ZSTDBase) { say("cannot open the library\n", 0); return 20; }
-    if (OpenDevice((CONST_STRPTR)TIMERNAME, UNIT_ECLOCK, (struct IORequest *)&req, 0)) return 20;
-    TimerBase = req.tr_node.io_Device;
-    cap = ZSTD_compressBound(CHUNK);
-    src = AllocMem(CHUNK, MEMF_PUBLIC);
-    back = AllocMem(CHUNK, MEMF_PUBLIC);
-    dst = AllocMem(cap, MEMF_PUBLIC);
-    cc = ZSTD_createCCtx();
-    dc = ZSTD_createDCtx();
-    f = Open((CONST_STRPTR)"bench.dat", MODE_OLDFILE);
-    if (argc > 2) before = CacheControl(caches, caches);
-    if (!src || !back || !dst || !cc || !dc) say("not enough memory\n", 0);
-    else if (!f) say("cannot open bench.dat\n", 0);
-    else {
-        now(&rate);
-        say("# %s", (LONG)ZSTDBase->lib_IdString);
-        say("# exec %ld.%ld attn %04lx cacr %08lx eclock %ld\n",
-            SysBase->LibNode.lib_Version, SysBase->LibNode.lib_Revision,
-            SysBase->AttnFlags, CacheControl(0, 0), rate);
-        say_cpu();
-        say("# memory: data %s at %08lx, library at %08lx\n",
-            (LONG)(TypeOfMem(src) & MEMF_CHIP ? "chip" : "fast"),
-            (LONG)src, (LONG)ZSTDBase);
-        rc = 0;
-        while (Read(f, &n, 4) == 4 && n <= CHUNK && Read(f, src, n) == (LONG)n) {
-            t0 = now(&rate);
-            CopyMem(src, back, n);
-            t1 = now(&rate);
-            copied += n;
-            copyticks += t1 - t0;
-            for (i = 0; i < SETS; i++) {
-                size_t packed, len;
-                if (failed[i]) continue;
-                memset(back, 0, n);
-                t0 = now(&rate);
-                packed = ZSTD_compressCCtx(cc, dst, cap, src, n, sets[i].level);
-                t1 = now(&rate);
-                len = ZSTD_decompressDCtx(dc, back, n, dst, packed);
-                t2 = now(&rate);
-                if (ZSTD_isError(packed)) {
-                    /* On a small machine: this level has no result. */
-                    say("# %s: %s\n", (LONG)sets[i].name, (LONG)ZSTD_getErrorName(packed));
-                    failed[i] = 1;
-                    continue;
-                }
-                if (len != n || memcmp(src, back, n)) {
-                    say("WRONG DATA: %s\n", (LONG)sets[i].name);
-                    rc = 20;
-                }
-                sum[i].in += n;
-                sum[i].out += packed;
-                sum[i].pack += t1 - t0;
-                sum[i].unpack += t2 - t1;
-            }
-        }
-        say("# memory in use: pack %lu, unpack %lu\n", ZSTD_sizeof_CCtx(cc), ZSTD_sizeof_DCtx(dc));
-        say("# CopyMem: %lu bytes in %lu ticks\n", copied, copyticks);
-        for (i = 0; i < SETS; i++) if (!failed[i])
-            say("%s %lu %lu %lu %lu\n", (LONG)sets[i].name, sum[i].in, sum[i].out,
-                (ULONG)(sum[i].pack >> 4), (ULONG)(sum[i].unpack >> 4));
+    (void)argv;
+    if (!argc) return 20;                                 /* Workbench: there is no output */
+    rd = ReadArgs((CONST_STRPTR)"LIBRARY,CACHES/S,QUICK/S", args, NULL);
+    if (!rd) { PrintFault(IoErr(), (CONST_STRPTR)"bench"); return 20; }
+    ZSTDBase = OpenLibrary(args[0] ? (CONST_STRPTR)args[0] : (CONST_STRPTR)"zstd.library", 1);
+    if (!ZSTDBase) {
+        say("cannot open zstd.library: is the right build in LIBS:?\n", 0);
+        FreeArgs(rd);
+        return 20;
     }
-    if (argc > 2) CacheControl(before, caches);
-    if (f) Close(f);
-    ZSTD_freeDCtx(dc);
-    ZSTD_freeCCtx(cc);
-    if (dst) FreeMem(dst, cap);
-    if (back) FreeMem(back, CHUNK);
-    if (src) FreeMem(src, CHUNK);
-    CloseDevice((struct IORequest *)&req);
+    if (!OpenDevice((CONST_STRPTR)TIMERNAME, UNIT_ECLOCK, (struct IORequest *)&req, 0)) {
+        TimerBase = req.tr_node.io_Device;
+        cap = ZSTD_compressBound(CHUNK);
+        src = AllocMem(CHUNK, MEMF_PUBLIC);
+        back = AllocMem(CHUNK, MEMF_PUBLIC);
+        dst = AllocMem(cap, MEMF_PUBLIC);
+        f = Open((CONST_STRPTR)"bench.dat", MODE_OLDFILE);
+        if (args[1]) before = CacheControl(caches, caches);
+        if (!src || !back || !dst) say("not enough memory\n", 0);
+        else if (!f) say("cannot open bench.dat: it must be in the current directory\n", 0);
+        else if (!data_ok(f)) say("bench.dat is damaged or incomplete: copy it again\n", 0);
+        else {
+            say("%s", (LONG)ZSTDBase->lib_IdString);
+            say_cpu();
+            say("free memory: %lu KB, largest piece %lu KB; data in %s RAM\n", AvailMem(0) >> 10,
+                AvailMem(MEMF_LARGEST) >> 10, (LONG)(TypeOfMem(src) & MEMF_CHIP ? "chip" : "fast"));
+            rc = 0;
+            for (i = 0; i < LEVELS - (args[2] ? 1 : 0); i++)
+                if (run_level(f, levels[i]) < 0) { rc = 10; break; }
+        }
+        if (args[1]) CacheControl(before, caches);
+        if (f) Close(f);
+        if (dst) FreeMem(dst, cap);
+        if (back) FreeMem(back, CHUNK);
+        if (src) FreeMem(src, CHUNK);
+        CloseDevice((struct IORequest *)&req);
+    }
     CloseLibrary(ZSTDBase);
+    FreeArgs(rd);
     return rc;
 }

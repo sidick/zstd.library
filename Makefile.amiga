@@ -1,7 +1,8 @@
 # zstd.library and its tests, with GCC 16.2. Run it in the amiga-dev container
 # with tools/amiga-make, or directly where the toolchain is installed.
 AMIGA    ?= $(firstword $(wildcard /opt/amiga-16.2 /opt/m68k-amigaos-gcc-16.2))
-CPU      ?= 68000
+# 68020 is what is released. 68000 also works, but is slow and takes 0.6 MB there.
+CPU      ?= 68020
 VOLAMOS  ?= volamos
 
 override CC = $(AMIGA)/bin/m68k-amigaos-gcc
@@ -135,20 +136,18 @@ $(HOST)/host_client: FORCE
 	$(MAKE) -f Makefile $@ CC=cc CFLAGS=-O2
 FORCE:
 
-# The release archive, with both builds. test-dist runs the tests on what is in it.
+# The release archive, with the 68020 build. test-dist runs the tests on what is in it.
 DISTNAME = zstd_library
 DIST     = build/dist/$(DISTNAME)
 INC      = $(DIST)/Developer/include
 .PHONY: dist test-dist
 dist:
-	$(MAKE) -f Makefile.amiga CPU=68000 all
 	$(MAKE) -f Makefile.amiga CPU=68020 all
 	rm -rf build/dist
-	mkdir -p $(INC)/clib $(INC)/inline $(INC)/proto $(DIST)/Developer/sfd $(DIST)/Developer/autodocs $(DIST)/Docs
-	for cpu in 68000 68020; do \
-	  mkdir -p $(DIST)/Libs-$$cpu/compressors && \
-	  for lib in zstd.library compressors/xpkZSTD.library; do \
-	    $(AMIGA)/bin/m68k-amigaos-strip -o $(DIST)/Libs-$$cpu/$$lib build/amiga-$$cpu/$$lib || exit 1; done; done
+	mkdir -p $(INC)/clib $(INC)/inline $(INC)/proto $(DIST)/Developer/sfd $(DIST)/Developer/autodocs $(DIST)/Docs $(DIST)/Bench $(DIST)/Libs/compressors
+	for lib in zstd.library compressors/xpkZSTD.library; do \
+	  $(AMIGA)/bin/m68k-amigaos-strip -o $(DIST)/Libs/$$lib build/amiga-68020/$$lib || exit 1; done
+	cp build/amiga-68020/bench tests/bench.dat release/BENCH.txt $(DIST)/Bench/
 	cp upstream/zstd.h upstream/zstd_errors.h library/include/zstd_amiga.h $(INC)/
 	for h in clib/zstd_protos.h inline/zstd.h proto/zstd.h; do cp $(GEN)/$$h $(INC)/$$h || exit 1; done
 	! grep -rE 'Amiga, Inc|All Rights Reserved' $(INC)/clib $(INC)/inline $(INC)/proto
@@ -168,11 +167,11 @@ test-dist: dist
 	  -DZSTD_DISABLE_DEPRECATE_WARNINGS -o build/dist-test/test_library tests/test_library.c
 	$(AMIGA)/bin/m68k-amigaos-g++ -O2 -m68000 -msoft-float -Wall -Wextra -I$(UNPACKED)/Developer/include \
 	  -o build/dist-test/test_cxx tests/test_cxx.cpp
-	for cpu in 68000 68020; do \
-	  d=$(UNPACKED)/Libs-$$cpu; \
-	  cp build/dist-test/test_library build/dist-test/test_cxx build/amiga-68000/test_xpk build/amiga-68000/test_corpus $(XPK)/xpkmaster.library $$d/ || exit 1; \
-	  for t in test_library test_cxx test_xpk "test_corpus TESTS:"; do \
-	    (cd $$d && $(VOLAMOS) --cpu $$cpu --stack 4096 --libs-dir . -V WORK:. -V TESTS:$(CURDIR)/tests --cwd WORK: $$t) || exit 1; done; done
+	cd $(UNPACKED)/Libs && cp $(addprefix $(CURDIR)/build/dist-test/,test_library test_cxx) \
+	  $(addprefix $(CURDIR)/build/amiga-68020/,test_xpk test_corpus test_oldcpu) $(CURDIR)/$(XPK)/xpkmaster.library ../Bench/bench ../Bench/bench.dat . && \
+	for t in test_library test_cxx test_xpk "test_corpus TESTS:" "bench QUICK"; do \
+	  $(VOLAMOS) --cpu 68020 --stack 4096 --libs-dir . -V WORK:. -V TESTS:$(CURDIR)/tests --cwd WORK: $$t || exit 1; done && \
+	$(VOLAMOS) --cpu 68000 --libs-dir . -V WORK:. --cwd WORK: test_oldcpu
 
 clean:
 	rm -rf build

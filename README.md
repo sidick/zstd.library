@@ -1,11 +1,13 @@
 # zstd.library
 
 [Zstandard](https://facebook.github.io/zstd/) 1.6.0 as a shared library for
-classic AmigaOS. A sister of
+AmigaOS, for a 68020 or better. A sister of
 [lz4.library](https://github.com/sidick/lz4.library), with the same layout.
 
-**Not released yet**, and the order of its functions may still change. All testing
-so far is in emulators: **it has not run on a real Amiga**.
+Download it from the
+[releases page](https://github.com/sidick/zstd.library/releases). All testing so
+far is in emulators, [volamos](https://github.com/sidick/volamos) and Copperline:
+**it has not run on a real Amiga**. `release/README.txt` says what was tested.
 
 `zstd.library` has the 71 functions of zstd's stable API under their usual names.
 It is slower and needs more memory than `lz4.library`, but packs much better. It
@@ -35,27 +37,34 @@ checksum, as XPK has one. Chunks are independent of each other.
 
 Space saved is for the Canterbury corpus in 128 KB chunks. The speeds are
 estimates for a 50 MHz 68060, from an emulator with a real card's memory times;
-Copperline gives a third to a half of them. Unpacking takes 94 KB.
+Copperline gives a third to a half of them. `docs/benchmarks.md` uses other data, so
+its figures differ. Unpacking takes 94 KB.
 
 ## Building
 
     tools/fetch-xpk.sh                 # once: the XPK headers and master library
     make test                          # the portable core, on the host
     make asan                          # the same with memory checking
-    tools/amiga-make test              # 68000 build and tests, in a container
-    tools/amiga-make CPU=68020 test    # 68020 and up
+    tools/amiga-make test              # the Amiga build and its tests, in a container
 
-The Amiga build needs Docker, and `fetch-xpk.sh` needs `lha`. The libraries end up in `build/amiga-68000` and
-`build/amiga-68020`. The 68020 one does not open on anything older.
+The Amiga build needs Docker, and `fetch-xpk.sh` needs `lha`. The libraries end
+up in `build/amiga-68020`. They run on a 68020, 68030, 68040 and 68060, and do not
+open on anything older.
+
+There is no release for the 68000: an A500 packs at 3 KB/s and unpacks at 17. The
+source still builds and passes its tests for one, with `CPU=68000`.
 
     tools/amiga-make test-dist         # build/dist/zstd_library.lha, tested
 
-The release archive has both builds. The tests include the fixed files in
-`tests/corpus`: good and damaged frames and XPK files, and what packing must give.
+The tests include the fixed files in `tests/corpus`: good and damaged frames and
+XPK files, and what packing must give.
 
 ## Speed
 
 See `docs/benchmarks.md`. Every figure is from an emulator.
+**Results from real machines are welcome**, the PiStorm above all: the archive has a
+benchmark that is ready to run. `release/BENCH.txt` says how, and how to send the
+results.
 
 ## Licence
 
