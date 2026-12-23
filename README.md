@@ -13,8 +13,27 @@ leaves out multithreading, the experimental functions, dictionary training and
 the formats from before zstd 1.0. The library's version number is its own,
 starting at 1.0; the zstd version is in the ID string.
 
+## XPK
+
+`xpkZSTD.library` is an XPK packer that uses `zstd.library`, for any program that
+supports XPK. Its ID is `ZSTD`, and each chunk is an ordinary zstd frame.
+
+| Mode | zstd level | Space saved | Packing, KB/s | Unpacking, KB/s | Memory to pack |
+|---|---:|---:|---:|---:|---:|
+| 0-19 | -5 | 53.1% | 685 | 2269 | 0.5 MB |
+| 20-39 | 1 | 75.2% | 482 | 1683 | 0.5 MB |
+| 40-59 (default 50) | 3 | 76.5% | 331 | 1489 | 0.9 MB |
+| 60-79 | 7 | 77.5% | 123 | 1440 | 1.1 MB |
+| 80-94 | 9 | 77.7% | 83 | 1478 | 1.1 MB |
+| 95-100 | 19 | 79.9% | 12 | 1288 | 2.8 MB |
+
+Space saved is for the Canterbury corpus in 128 KB chunks. The speeds are
+estimates for a 50 MHz 68060, from an emulator with a real card's memory times;
+other emulation gives about half of them. Unpacking takes 94 KB.
+
 ## Building
 
+    tools/fetch-xpk.sh                 # once: the XPK headers and master library
     make test                          # the portable core, on the host
     make asan                          # the same with memory checking
     tools/amiga-make test              # 68000 build and tests, in a container
