@@ -3,7 +3,7 @@
 
 usage: tools/bench.py [-j JOBS] [-o DIR] [MACHINE...]
 
-Needs the library and test programs (tools/amiga-make all),
+Needs the library and test programs (see "Building" in README.md),
 copperline and volamos. The data is tests/bench.dat: two chunks of 128 KB, each
 after its length. The first is 64 KB of zstd.h and 64 KB of zstd.doc, the second
 the start of the 68000 zstd.library, all from just before release 1.0. Keep it as
@@ -41,8 +41,8 @@ def run(out, name, build):
     d = os.path.join(out, f'{name}-{build}')
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
-    shutil.copy(f'{ROOT}/build/amiga-{build}/bench', d)
-    shutil.copy(f'{ROOT}/build/amiga-{build}/zstd.library', d)
+    shutil.copy(f'{ROOT}/build/amiga/68000/bench', d)
+    shutil.copy(f'{ROOT}/build/amiga/{build}/zstd.library', d)
     shutil.copy(f'{ROOT}/tests/bench.dat', d)
     if emulator == C:
         # AROS leaves the data cache of a 68030 and up off; SetPatch would turn it on.
