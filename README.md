@@ -59,6 +59,8 @@ source still builds and passes its tests for one, with `CPU=68000`.
 The tests include the fixed files in `tests/corpus`: good and damaged frames and
 XPK files, and what packing must give.
 
+A daily job, `tools/check_zstd.py`, opens an issue when there is a newer zstd.
+
 ## Speed
 
 See `docs/benchmarks.md`. Every figure is from an emulator.
