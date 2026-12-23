@@ -1,0 +1,1287 @@
+Text for zstd.doc. tools/make_autodoc.py adds the prototypes and registers.
+
+== --background--
+zstd.library is Zstandard, by Yann Collet and others at Meta, as a shared
+library. Zstandard packs much better than LZ4 and still unpacks quickly,
+but it needs more memory and more time. Its data is always in frames, the
+format of .zst files. There are three ways to use it:
+
+One call    ZSTD_compress() packs a buffer to a frame, and
+            ZSTD_decompress() unpacks it. ZSTD_compressCCtx() and
+            ZSTD_decompressDCtx() do the same with a context that can be
+            used again, which saves allocating memory each time.
+
+Streams     Data goes in and out in pieces of any size:
+            ZSTD_compressStream2() and ZSTD_decompressStream().
+
+Dictionary  Small pieces of data pack better if both sides have a
+            dictionary, some data that is like them.
+            ZSTD_compress_usingDict() and the functions for ZSTD_CDict and
+            ZSTD_DDict.
+
+These are the functions of zstd's stable API. The experimental functions
+in zstd.h, those after ZSTD_STATIC_LINKING_ONLY, are not in this library.
+Neither are the dictionary builder, threads, and the formats from before
+zstd 1.0.
+
+VERSIONS
+    Open the library with the version from which the functions you need
+    exist: "(V1)" after a function's name means version 1. The library's
+    version is its own and says nothing about zstd's. For that, see
+    ZSTD_versionString().
+
+INCLUDES
+    <proto/zstd.h> declares the functions and ZSTDBase. The types and
+    constants are in zstd's own header, zstd.h. The error codes are in
+    zstd_errors.h, and what this library adds is in zstd_amiga.h. int,
+    unsigned, size_t and enumerations are 32 bits wide.
+
+64-BIT NUMBERS
+    Three functions use 64-bit numbers, which few Amiga libraries do. See
+    --64-bit-numbers--.
+
+TASKS
+    Any number of tasks can use the library at once. A context must only be
+    used by one task at a time; a ZSTD_CDict or ZSTD_DDict can be shared.
+    The functions make no DOS calls, so tasks that are not processes can
+    use them. They must not be called from interrupts.
+
+STACK
+    A stack of 4096 bytes is enough. Large tables are allocated, with
+    AllocMem() and MEMF_PUBLIC, never put on the stack.
+
+EXAMPLE
+    struct Library *ZSTDBase = OpenLibrary("zstd.library", 1);
+
+    if (ZSTDBase) {
+        size_t max = ZSTD_compressBound(size);
+        char *packed = AllocMem(max, MEMF_PUBLIC);
+
+        if (packed) {
+            size_t n = ZSTD_compress(packed, max, data, size, 3);
+
+            if (ZSTD_isError(n))
+                Printf("%s\n", ZSTD_getErrorName(n));
+            else {
+                /* The n bytes at packed are a .zst file. Later: */
+                n = ZSTD_decompress(data, size, packed, n);
+                if (n != size) Printf("The data is damaged.\n");
+            }
+            FreeMem(packed, max);
+        }
+        CloseLibrary(ZSTDBase);
+    }
+
+== --errors--
+Most functions that return a size_t return either a size or an error. Test
+every such result with ZSTD_isError(). An error is a very large number, so
+a result used as a size without the test is dangerous.
+
+ZSTD_getErrorName() gives a text to show, and ZSTD_getErrorCode() a code
+from zstd_errors.h to compare with. The most useful codes:
+
+    ZSTD_error_memory_allocation    not enough free memory
+    ZSTD_error_dstSize_tooSmall     the output does not fit
+    ZSTD_error_srcSize_wrong        the input ends too early
+    ZSTD_error_prefix_unknown       this is not zstd data
+    ZSTD_error_corruption_detected  the data is damaged
+    ZSTD_error_checksum_wrong       the data is damaged
+    ZSTD_error_dictionary_wrong     another dictionary is needed
+    ZSTD_error_frameParameter_windowTooLarge
+                                    unpacking as a stream would need more
+                                    memory than is allowed
+
+After an error in a stream, reset the context before using it again:
+ZSTD_CCtx_reset() or ZSTD_DCtx_reset().
+
+A frame has a checksum of its data only if ZSTD_c_checksumFlag was set
+when it was packed. Without one, damage is not always noticed.
+
+== --levels-and-memory--
+A compression level sets speed against size. The levels are:
+
+    below 0     Faster than level 1, and packs less. -1 to -7 are useful.
+    0           The same as 3.
+    1 to 22     Higher levels are slower and pack smaller. The default
+                is 3.
+
+Packing needs memory that depends on the level and on the size of the
+data. For 128 KB of data, in one call:
+
+    level -5 or 1       0.5 MB
+    level 3             0.9 MB
+    levels 5 to 9       1.1 MB
+    level 12            2.0 MB
+    levels 16 to 19     2.8 MB
+
+A stream does not know the size of the data in advance, and takes much
+more: 3.5 MB at level 3, 17 MB at level 9 and over 90 MB at level 19. To
+avoid this, tell it the size with ZSTD_CCtx_setPledgedSrcSize(), or limit
+the window: ZSTD_CCtx_setParameter() with ZSTD_c_windowLog.
+
+Unpacking needs a context of 94 KB. In one call, that is all. A stream
+also needs a buffer as large as the frame's window, which is often 8 MB
+for a .zst file made on another system. ZSTD_getFrameHeader() tells how
+large it is. If memory is short and the whole output fits, unpack in one
+call.
+
+Free what the library allocated with the library's function for it, never
+with FreeMem() or free().
+
+== --64-bit-numbers--
+zstd counts the size of unpacked data in 64 bits, as it can be more than
+4 GB. The type is unsigned long long. Everything else is 32 bits wide,
+buffer sizes (size_t) included. Only these use it:
+
+    ZSTD_CCtx_setPledgedSrcSize()   takes one
+    ZSTD_getFrameContentSize()      returns one
+    ZSTD_getDecompressedSize()      returns one
+    ZSTD_FrameHeader                frameContentSize and windowSize
+
+A 64-bit number is two longwords, the high half first. For any size below
+4 GB, the high half is 0 and the low half is the size.
+
+In registers it takes a pair: the high half in D0, the low half in D1. This
+is so for the argument and for the results. SYNOPSIS shows it as D0-D1. In
+memory the high half is at the lower address, so in ZSTD_FrameHeader the
+low halves are at offsets 4 and 12.
+
+FROM C
+    zstd.h needs a compiler that has long long. With <proto/zstd.h> and gcc
+    there is nothing special to do: a 32-bit size is made longer by itself.
+
+        ZSTD_CCtx_setPledgedSrcSize(cctx, filesize);
+
+    Keep a result in an unsigned long long until you have checked it. In a
+    ULONG, "unknown" and "error" look like sizes just below 4 GB:
+
+        unsigned long long n = ZSTD_getFrameContentSize(data, length);
+
+        if (n == ZSTD_CONTENTSIZE_ERROR || n == ZSTD_CONTENTSIZE_UNKNOWN)
+            /* not a frame, or it does not say */;
+        else if (n > MY_LIMIT)
+            /* too large for this program */;
+        else
+            buffer = AllocMem((ULONG)n, MEMF_PUBLIC);
+
+    Printf() and RawDoFmt() take 32-bit numbers. Cast to ULONG first, or
+    the arguments after it are wrong as well.
+
+FROM ASSEMBLER
+    Set the size to pack, then read the size from a frame:
+
+        move.l  cctx,a0
+        moveq   #0,d0                   ; high half: below 4 GB
+        move.l  filesize,d1             ; low half
+        jsr     -168(a6)                ; ZSTD_CCtx_setPledgedSrcSize
+        ...
+        move.l  data,a0
+        move.l  length,d0
+        jsr     -54(a6)                 ; ZSTD_getFrameContentSize
+        tst.l   d0
+        bne     no_size                 ; unknown, error, or over 4 GB
+        ; D1 is the size
+
+    ZSTD_CONTENTSIZE_UNKNOWN is $FFFFFFFF in both halves.
+    ZSTD_CONTENTSIZE_ERROR is $FFFFFFFF, $FFFFFFFE.
+
+OTHER COMPILERS AND TOOLS
+    Tools that make pragmas or stubs from the SFD file may not know the
+    register pair, "d0-d1". Some macros for gcc handle a 64-bit argument
+    but not a 64-bit result, which can then be wrong without any warning.
+    The headers with this library handle both. If yours do not, you can do
+    without these functions: ZSTD_getFrameHeader() gives the sizes in
+    memory, and a stream needs no size, only more memory.
+
+== --parameters--
+ZSTD_CCtx_setParameter() sets these, for ZSTD_compress2() and the streams.
+They stay set until they are changed or reset. Those marked * follow from
+the level and the size of the data unless they are set, and 0 means that.
+
+ZSTD_c_compressionLevel     See --levels-and-memory--.
+ZSTD_c_windowLog        *   How far back matches can be, as a power of 2:
+                            17 is 128 KB. The unpacker's buffer is this
+                            large.
+ZSTD_c_hashLog          *   Size of the first search table, as a power of
+                            2.
+ZSTD_c_chainLog         *   Size of the second search table.
+ZSTD_c_searchLog        *   Number of searches, as a power of 2.
+ZSTD_c_minMatch         *   Shortest match searched for, 3 to 7.
+ZSTD_c_targetLength     *   A match this long ends the search. For
+                            ZSTD_fast: how many bytes to skip.
+ZSTD_c_strategy         *   ZSTD_fast (1) to ZSTD_btultra2 (9).
+ZSTD_c_targetCBlockSize     Try to make packed blocks of this size, or 0.
+ZSTD_c_enableLongDistanceMatching
+                        *   Also search large data for distant matches.
+                            Makes the window 128 MB unless that is set
+                            too.
+ZSTD_c_ldmHashLog, ZSTD_c_ldmMinMatch, ZSTD_c_ldmBucketSizeLog,
+ZSTD_c_ldmHashRateLog   *   Details of the long distance search.
+ZSTD_c_contentSizeFlag      1 (default): put the size in the frame, if
+                            known.
+ZSTD_c_checksumFlag         1: add a checksum of the unpacked data.
+                            Default 0.
+ZSTD_c_dictIDFlag           1 (default): put the dictionary's number in
+                            the frame, if it has one.
+ZSTD_c_nbWorkers            Must be 0: the library does not start tasks.
+                            The same goes for ZSTD_c_jobSize and
+                            ZSTD_c_overlapLog.
+
+ZSTD_DCtx_setParameter() has one:
+
+ZSTD_d_windowLogMax         The largest window a stream may have, as a
+                            power of 2. The default, 27, allows 128 MB. A
+                            frame with a larger one is refused.
+
+ZSTD_cParam_getBounds() and ZSTD_dParam_getBounds() give the limits of
+each.
+
+== ZSTD_versionNumber number
+get zstd's version as a number
+FUNCTION
+Returns the version of zstd the library is built from. This is not the version
+of the library.
+RESULT
+number - major * 10000 + minor * 100 + release: 10600 for zstd 1.6.0.
+SEE ALSO
+ZSTD_versionString()
+
+== ZSTD_versionString string
+get zstd's version as text
+FUNCTION
+Returns the version of zstd the library is built from. This is not the version
+of the library.
+RESULT
+string - for example "1.6.0". Read only, and valid while the library is open.
+SEE ALSO
+ZSTD_versionNumber()
+
+== ZSTD_compress size
+pack a buffer
+FUNCTION
+Packs srcSize bytes to one frame.
+INPUTS
+dst - buffer for the frame.
+dstCapacity - its size. With ZSTD_compressBound(srcSize) bytes or more, the
+    frame always fits.
+src - the data.
+srcSize - its length.
+compressionLevel - see --levels-and-memory--.
+RESULT
+size - length of the frame, or an error: test it with ZSTD_isError().
+NOTES
+Allocates a context and frees it again. To pack many buffers, use
+ZSTD_compressCCtx().
+SEE ALSO
+ZSTD_decompress(), ZSTD_compress2(), --errors--
+
+== ZSTD_decompress size
+unpack a buffer
+FUNCTION
+Unpacks one or more whole frames that follow each other. The output is all
+their data, joined.
+INPUTS
+dst - buffer for the data.
+dstCapacity - its size.
+src - the frames.
+compressedSize - their exact length.
+RESULT
+size - length of the data, or an error: test it with ZSTD_isError().
+NOTES
+Allocates a context of 94 KB and frees it again. To unpack many buffers, use
+ZSTD_decompressDCtx().
+
+Damaged data never makes it write outside dst.
+SEE ALSO
+ZSTD_compress(), ZSTD_getFrameContentSize(), ZSTD_decompressStream()
+
+== ZSTD_getFrameContentSize size
+get the unpacked size of a frame
+FUNCTION
+Reads the size of the data from the start of a frame.
+INPUTS
+src - the frame.
+srcSize - number of bytes there. 18 are always enough.
+RESULT
+size - a 64-bit number. ZSTD_CONTENTSIZE_UNKNOWN if the frame does not say,
+    which is usual for streams. ZSTD_CONTENTSIZE_ERROR if this is not a frame
+    or srcSize is too small. ZSTD_isError() does not work on this result.
+NOTES
+The result takes two registers, D0 for the high half: see --64-bit-numbers--.
+
+Frames from the functions that pack in one call always have the size. In data
+from elsewhere it can be anything: check it before allocating that much.
+SEE ALSO
+ZSTD_getFrameHeader(), ZSTD_decompress()
+
+== ZSTD_getDecompressedSize size
+get the unpacked size of a frame (obsolete)
+FUNCTION
+The same as ZSTD_getFrameContentSize(), but an empty frame, an unknown size and
+an error all give 0. New programs should use ZSTD_getFrameContentSize().
+INPUTS
+src - the frame.
+srcSize - number of bytes there.
+RESULT
+size - a 64-bit number, or 0: see --64-bit-numbers--.
+SEE ALSO
+ZSTD_getFrameContentSize()
+
+== ZSTD_findFrameCompressedSize size
+find where a frame ends
+FUNCTION
+Gives the length of the frame that starts at src. It follows the frame's blocks
+to the end but does not unpack them.
+INPUTS
+src - a frame, or a skippable frame.
+srcSize - number of bytes there, at least the whole frame.
+RESULT
+size - length of the first frame, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_decompress()
+
+== ZSTD_getFrameHeader result
+read what the start of a frame says
+FUNCTION
+Fills in a ZSTD_FrameHeader:
+
+    frameContentSize    unpacked size, or ZSTD_CONTENTSIZE_UNKNOWN
+    windowSize          buffer a stream needs to unpack it
+    blockSizeMax        size of the largest block
+    frameType           ZSTD_frame or ZSTD_skippableFrame
+    headerSize          length of the header
+    dictID              number of the dictionary, or 0
+    checksumFlag        1 if there is a checksum
+
+The first two are 64-bit numbers: see --64-bit-numbers--.
+INPUTS
+zfhPtr - the structure to fill in.
+src - the frame.
+srcSize - number of bytes there. 18 are always enough.
+RESULT
+result - 0 if the structure is filled in. More than 0 if srcSize is too small:
+    this many bytes are needed. Or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_getFrameContentSize()
+
+== ZSTD_compressBound max
+get the largest size data can pack to
+FUNCTION
+Gives the size of the largest frame that packing srcSize bytes in one call can
+produce. It is a little more than srcSize.
+INPUTS
+srcSize - length of the data.
+RESULT
+max - the size, or an error if srcSize is close to 4 GB.
+NOTES
+ZSTD_COMPRESSBOUND(srcSize), a macro, does the same for constants. It gives 0
+in place of an error.
+SEE ALSO
+ZSTD_compress()
+
+== ZSTD_isError error
+test a result for an error
+FUNCTION
+Tells if a size_t that another function returned is an error.
+INPUTS
+result - what the function returned.
+RESULT
+error - 1 for an error, or 0.
+SEE ALSO
+ZSTD_getErrorCode(), ZSTD_getErrorName(), --errors--
+
+== ZSTD_getErrorCode code
+get the code of an error
+FUNCTION
+Turns a function's result into a code to compare with those in zstd_errors.h.
+INPUTS
+functionResult - what the function returned.
+RESULT
+code - a ZSTD_ErrorCode. ZSTD_error_no_error (0) if the result is no error.
+SEE ALSO
+ZSTD_isError(), ZSTD_getErrorName(), --errors--
+
+== ZSTD_getErrorName name
+get the text of an error
+FUNCTION
+Turns a function's result into a short English text.
+INPUTS
+result - what the function returned.
+RESULT
+name - the text. Read only, and valid while the library is open.
+SEE ALSO
+ZSTD_isError(), ZSTD_getErrorCode()
+
+== ZSTD_minCLevel level
+get the lowest compression level
+FUNCTION
+Returns the lowest, and fastest, level that is accepted. It is far below any
+that is useful.
+RESULT
+level - a negative number.
+SEE ALSO
+ZSTD_maxCLevel(), --levels-and-memory--
+
+== ZSTD_maxCLevel level
+get the highest compression level
+FUNCTION
+Returns the highest, and slowest, level.
+RESULT
+level - 22 in this version.
+SEE ALSO
+ZSTD_minCLevel(), --levels-and-memory--
+
+== ZSTD_defaultCLevel level
+get the default compression level
+FUNCTION
+Returns the level that is used when none is set.
+RESULT
+level - 3 in this version.
+SEE ALSO
+--levels-and-memory--
+
+== ZSTD_createCCtx cctx
+make a context for packing
+FUNCTION
+Allocates a ZSTD_CCtx. One context can pack any number of buffers or streams,
+one after another, and keeps its memory between them.
+RESULT
+cctx - the context, or NULL if there is not enough memory.
+NOTES
+This allocates only a small part. The rest follows when it is first used, so
+packing can still fail with ZSTD_error_memory_allocation.
+SEE ALSO
+ZSTD_freeCCtx(), ZSTD_compressCCtx(), ZSTD_compress2()
+
+== ZSTD_freeCCtx result
+free a context for packing
+FUNCTION
+Frees a context and all its memory.
+INPUTS
+cctx - from ZSTD_createCCtx(), or NULL.
+RESULT
+result - 0.
+SEE ALSO
+ZSTD_createCCtx()
+
+== ZSTD_compressCCtx size
+pack a buffer, with a context
+FUNCTION
+The same as ZSTD_compress(), but uses your context and does not free it.
+
+Parameters set with ZSTD_CCtx_setParameter() are not used, and are reset. For
+those, use ZSTD_compress2().
+INPUTS
+cctx - the context.
+dst - buffer for the frame.
+dstCapacity - its size. With ZSTD_compressBound(srcSize) bytes or more, the
+    frame always fits.
+src - the data.
+srcSize - its length.
+compressionLevel - see --levels-and-memory--.
+RESULT
+size - length of the frame, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_createCCtx(), ZSTD_compress2()
+
+== ZSTD_createDCtx dctx
+make a context for unpacking
+FUNCTION
+Allocates a ZSTD_DCtx, of 94 KB. One context can unpack any number of buffers
+or streams, one after another.
+RESULT
+dctx - the context, or NULL if there is not enough memory.
+SEE ALSO
+ZSTD_freeDCtx(), ZSTD_decompressDCtx(), ZSTD_decompressStream()
+
+== ZSTD_freeDCtx result
+free a context for unpacking
+FUNCTION
+Frees a context and all its memory.
+INPUTS
+dctx - from ZSTD_createDCtx(), or NULL.
+RESULT
+result - 0.
+SEE ALSO
+ZSTD_createDCtx()
+
+== ZSTD_decompressDCtx size
+unpack a buffer, with a context
+FUNCTION
+The same as ZSTD_decompress(), but uses your context and does not free it. It
+uses the context's dictionary, if there is one, and ends any stream the context
+was unpacking.
+INPUTS
+dctx - the context.
+dst - buffer for the data.
+dstCapacity - its size.
+src - one or more whole frames.
+srcSize - their exact length.
+RESULT
+size - length of the data, or an error: test it with ZSTD_isError().
+NOTES
+Allocates nothing more.
+SEE ALSO
+ZSTD_createDCtx(), ZSTD_DCtx_loadDictionary()
+
+== ZSTD_cParam_getBoundsA -
+get the limits of a packing parameter
+FUNCTION
+Gives the lowest and highest value a parameter can have.
+
+In zstd this is ZSTD_cParam_getBounds(), which returns the structure. A library
+function cannot do that, so this one fills in yours. With gcc, zstd_amiga.h has
+a macro with the usual name, and programs need no change.
+INPUTS
+bounds - the ZSTD_bounds to fill in. Its fields are error, to test with
+    ZSTD_isError(), lowerBound and upperBound.
+cParam - the parameter, see --parameters--.
+SEE ALSO
+ZSTD_CCtx_setParameter(), ZSTD_dParam_getBoundsA()
+
+== ZSTD_CCtx_setParameter result
+set a parameter for packing
+FUNCTION
+Sets one parameter of a context. It applies to ZSTD_compress2() and to streams,
+from the next frame on, until it is changed or reset.
+INPUTS
+cctx - the context. It must not be in the middle of a frame.
+param - the parameter, see --parameters--.
+value - its new value.
+RESULT
+result - an error, or not: test it with ZSTD_isError(). Some parameters take the
+    nearest value they can have, others give an error.
+SEE ALSO
+ZSTD_CCtx_reset(), ZSTD_cParam_getBoundsA()
+
+== ZSTD_CCtx_setPledgedSrcSize result
+say how much data a stream will have
+FUNCTION
+Sets the size of the next frame's data. The stream then allocates no more than
+that size needs, often far less than without it, and the frame says how large
+the data is.
+INPUTS
+cctx - the context. It must not be in the middle of a frame.
+pledgedSrcSize - the size, a 64-bit number. 0 means no data at all;
+    ZSTD_CONTENTSIZE_UNKNOWN means not known, which is the default.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+NOTES
+The size takes two registers, D0 for the high half: see --64-bit-numbers--.
+
+Applies to one frame. If the data has another size, packing ends with
+ZSTD_error_srcSize_wrong.
+SEE ALSO
+ZSTD_compressStream2(), --levels-and-memory--
+
+== ZSTD_CCtx_reset result
+start again with a context for packing
+FUNCTION
+Drops an unfinished frame, or sets all parameters back to their defaults, or
+both.
+INPUTS
+cctx - the context.
+reset - ZSTD_reset_session_only: drop the frame. Parameters and dictionary stay.
+    ZSTD_reset_parameters: reset the parameters and forget the dictionary. This
+    fails in the middle of a frame. ZSTD_reset_session_and_parameters: both.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_CCtx_setParameter()
+
+== ZSTD_compress2 size
+pack a buffer, with parameters
+FUNCTION
+Packs srcSize bytes to one frame, with the parameters and dictionary set in the
+context. Drops a frame that was not finished.
+INPUTS
+cctx - the context.
+dst - buffer for the frame.
+dstCapacity - its size. With ZSTD_compressBound(srcSize) bytes or more, the
+    frame always fits.
+src - the data.
+srcSize - its length.
+RESULT
+size - length of the frame, or an error: test it with ZSTD_isError().
+EXAMPLE
+cctx = ZSTD_createCCtx();
+ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, 9);
+ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1);
+n = ZSTD_compress2(cctx, packed, max, data, size);
+SEE ALSO
+ZSTD_CCtx_setParameter(), ZSTD_compressStream2()
+
+== ZSTD_dParam_getBoundsA -
+get the limits of an unpacking parameter
+FUNCTION
+Gives the lowest and highest value a parameter can have.
+
+In zstd this is ZSTD_dParam_getBounds(), which returns the structure. A library
+function cannot do that, so this one fills in yours. With gcc, zstd_amiga.h has
+a macro with the usual name, and programs need no change.
+INPUTS
+bounds - the ZSTD_bounds to fill in. Its fields are error, to test with
+    ZSTD_isError(), lowerBound and upperBound.
+dParam - the parameter, see --parameters--.
+SEE ALSO
+ZSTD_DCtx_setParameter(), ZSTD_cParam_getBoundsA()
+
+== ZSTD_DCtx_setParameter result
+set a parameter for unpacking
+FUNCTION
+Sets one parameter of a context, until it is changed or reset.
+INPUTS
+dctx - the context. It must not be in the middle of a frame.
+param - ZSTD_d_windowLogMax, see --parameters--.
+value - its new value.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_DCtx_reset(), ZSTD_dParam_getBoundsA()
+
+== ZSTD_DCtx_reset result
+start again with a context for unpacking
+FUNCTION
+Drops an unfinished frame, or sets all parameters back to their defaults, or
+both.
+INPUTS
+dctx - the context.
+reset - ZSTD_reset_session_only: drop the frame. Parameters and dictionary stay,
+    but a prefix is forgotten if the frame had started. ZSTD_reset_parameters:
+    reset the parameters and forget the dictionary. This fails in the middle of
+    a frame. ZSTD_reset_session_and_parameters: both.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_DCtx_setParameter()
+
+== ZSTD_createCStream zcs
+make a stream for packing
+FUNCTION
+The same as ZSTD_createCCtx(): a ZSTD_CStream and a ZSTD_CCtx are one type.
+RESULT
+zcs - the stream, or NULL if there is not enough memory.
+SEE ALSO
+ZSTD_freeCStream(), ZSTD_compressStream2()
+
+== ZSTD_freeCStream result
+free a stream for packing
+FUNCTION
+The same as ZSTD_freeCCtx().
+INPUTS
+zcs - from ZSTD_createCStream(), or NULL.
+RESULT
+result - 0.
+SEE ALSO
+ZSTD_createCStream()
+
+== ZSTD_compressStream2 left
+pack the next piece of a stream
+FUNCTION
+Takes data from input, and puts packed data in output as it becomes ready. It
+moves the pos field of both.
+
+It need not take all the input: if output is full, input->pos is less than
+input->size. Then make room and call it again with the rest.
+
+The frame has the parameters and dictionary set in the context.
+INPUTS
+cctx - the context.
+output - a ZSTD_outBuffer: dst, the buffer; size, its size; pos, where to go on
+    writing.
+input - a ZSTD_inBuffer: src, the data; size, its size; pos, where to go on
+    reading.
+endOp - ZSTD_e_continue: more data follows. ZSTD_e_flush: write out all data so
+    far, so that the other side can unpack it. ZSTD_e_end: the same, and end the
+    frame.
+RESULT
+left - an error: test it with ZSTD_isError(). Otherwise the least number of
+    bytes that still wait to be written. For ZSTD_e_flush and ZSTD_e_end, make
+    room and call again until this is 0.
+EXAMPLE
+ZSTD_CCtx_setPledgedSrcSize(cctx, filesize);
+do {
+    LONG n = Read(from, inbuf, INSIZE);
+    ZSTD_inBuffer in = { inbuf, n, 0 };
+    ZSTD_EndDirective op = n > 0 ? ZSTD_e_continue : ZSTD_e_end;
+
+    if (n < 0) goto failed;
+    do {
+        ZSTD_outBuffer out = { outbuf, OUTSIZE, 0 };
+        left = ZSTD_compressStream2(cctx, &out, &in, op);
+        if (ZSTD_isError(left)) goto failed;
+        if (Write(to, outbuf, out.pos) != out.pos) goto failed;
+    } while (op == ZSTD_e_end ? left != 0 : in.pos < in.size);
+    last = op == ZSTD_e_end;
+} while (!last);
+NOTES
+The first call allocates the memory. See --levels-and-memory-- for how much, and
+how to need less.
+
+If the first call has ZSTD_e_end and enough room, the size is known and this is
+the same as ZSTD_compress2().
+SEE ALSO
+ZSTD_CCtx_setPledgedSrcSize(), ZSTD_CStreamInSize(), ZSTD_decompressStream()
+
+== ZSTD_CStreamInSize size
+get a good input size for packing streams
+FUNCTION
+Returns the best size for input buffers. Any other size also works.
+RESULT
+size - 128 KB in this version.
+SEE ALSO
+ZSTD_compressStream2()
+
+== ZSTD_CStreamOutSize size
+get a good output size for packing streams
+FUNCTION
+Returns the best size for output buffers. A whole packed block fits. Any other
+size also works.
+RESULT
+size - a little over 128 KB in this version.
+SEE ALSO
+ZSTD_compressStream2()
+
+== ZSTD_initCStream result
+start packing a stream (older function)
+FUNCTION
+Drops an unfinished frame, forgets the dictionary and sets the level. Other
+parameters stay as they are.
+INPUTS
+zcs - the stream.
+compressionLevel - see --levels-and-memory--.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_CCtx_reset(), ZSTD_compressStream()
+
+== ZSTD_compressStream hint
+pack the next piece of a stream (older function)
+FUNCTION
+The same as ZSTD_compressStream2() with ZSTD_e_continue, except for the result.
+INPUTS
+zcs - the stream.
+output - where to write, see ZSTD_compressStream2().
+input - what to read, see ZSTD_compressStream2().
+RESULT
+hint - an error: test it with ZSTD_isError(). Otherwise a good size for the next
+    input.
+SEE ALSO
+ZSTD_flushStream(), ZSTD_endStream()
+
+== ZSTD_flushStream left
+write out a stream's data so far (older function)
+FUNCTION
+The same as ZSTD_compressStream2() with ZSTD_e_flush and no input.
+INPUTS
+zcs - the stream.
+output - where to write, see ZSTD_compressStream2().
+RESULT
+left - an error: test it with ZSTD_isError(). If it is not 0, make room and call
+    this again.
+SEE ALSO
+ZSTD_compressStream(), ZSTD_endStream()
+
+== ZSTD_endStream left
+end a stream's frame (older function)
+FUNCTION
+The same as ZSTD_compressStream2() with ZSTD_e_end and no input.
+INPUTS
+zcs - the stream.
+output - where to write, see ZSTD_compressStream2().
+RESULT
+left - an error: test it with ZSTD_isError(). If it is not 0, make room and call
+    this again.
+SEE ALSO
+ZSTD_compressStream(), ZSTD_flushStream()
+
+== ZSTD_createDStream zds
+make a stream for unpacking
+FUNCTION
+The same as ZSTD_createDCtx(): a ZSTD_DStream and a ZSTD_DCtx are one type.
+RESULT
+zds - the stream, or NULL if there is not enough memory.
+SEE ALSO
+ZSTD_freeDStream(), ZSTD_decompressStream()
+
+== ZSTD_freeDStream result
+free a stream for unpacking
+FUNCTION
+The same as ZSTD_freeDCtx().
+INPUTS
+zds - from ZSTD_createDStream(), or NULL.
+RESULT
+result - 0.
+SEE ALSO
+ZSTD_createDStream()
+
+== ZSTD_initDStream size
+start unpacking a stream
+FUNCTION
+Drops an unfinished frame and forgets the dictionary. To keep the dictionary,
+use ZSTD_DCtx_reset() with ZSTD_reset_session_only.
+INPUTS
+zds - the stream.
+RESULT
+size - a good size for the first input, or an error: test it with
+    ZSTD_isError().
+SEE ALSO
+ZSTD_decompressStream()
+
+== ZSTD_decompressStream hint
+unpack the next piece of a stream
+FUNCTION
+Takes packed data from input, and puts data in output as it becomes ready. It
+moves the pos field of both.
+
+If output is full afterwards, there can be more data waiting: call it again with
+an empty output. It takes the last byte of a frame only when all the frame's data
+is written, so a loop that runs until the input is used up misses nothing. It
+stops at the end of each frame. If more input follows, that is the next frame.
+INPUTS
+zds - the stream.
+output - a ZSTD_outBuffer, see ZSTD_compressStream2().
+input - a ZSTD_inBuffer, see ZSTD_compressStream2().
+RESULT
+hint - 0 when a frame has ended and all its data is written. More than 0 if the
+    frame goes on: a good size for the next input. Or an error: test it with
+    ZSTD_isError().
+EXAMPLE
+size_t hint = 0;
+LONG n;
+
+while ((n = Read(from, inbuf, INSIZE)) > 0) {
+    ZSTD_inBuffer in = { inbuf, n, 0 };
+
+    while (in.pos < in.size) {
+        ZSTD_outBuffer out = { outbuf, OUTSIZE, 0 };
+        hint = ZSTD_decompressStream(zds, &out, &in);
+        if (ZSTD_isError(hint)) goto failed;
+        if (Write(to, outbuf, out.pos) != out.pos) goto failed;
+    }
+}
+if (n < 0) goto failed;
+if (hint != 0) Printf("The file is cut short.\n");
+NOTES
+Allocates a buffer as large as the frame's window, often 8 MB. A frame that
+needs more than ZSTD_d_windowLogMax allows gives
+ZSTD_error_frameParameter_windowTooLarge.
+SEE ALSO
+ZSTD_initDStream(), ZSTD_DCtx_setParameter(), ZSTD_getFrameHeader()
+
+== ZSTD_DStreamInSize size
+get a good input size for unpacking streams
+FUNCTION
+Returns the best size for input buffers. Any other size also works.
+RESULT
+size - a little over 128 KB in this version.
+SEE ALSO
+ZSTD_decompressStream()
+
+== ZSTD_DStreamOutSize size
+get a good output size for unpacking streams
+FUNCTION
+Returns the best size for output buffers. A whole block fits. Any other size
+also works.
+RESULT
+size - 128 KB in this version.
+SEE ALSO
+ZSTD_decompressStream()
+
+== ZSTD_compress_usingDict size
+pack a buffer, with a dictionary
+FUNCTION
+As ZSTD_compressCCtx(), but matches can also be in the dictionary. The same
+dictionary is needed to unpack.
+
+Any data can be a dictionary. It works best if it is like the data to pack. The
+"zstd --train" command on other systems makes good ones from samples.
+INPUTS
+ctx - the context.
+dst - buffer for the frame.
+dstCapacity - its size.
+src - the data.
+srcSize - its length.
+dict - the dictionary. With NULL, or fewer than 8 bytes, none is used.
+dictSize - its length.
+compressionLevel - see --levels-and-memory--.
+RESULT
+size - length of the frame, or an error: test it with ZSTD_isError().
+NOTES
+Prepares the dictionary each time, which is slow. To use one many times, see
+ZSTD_createCDict().
+SEE ALSO
+ZSTD_decompress_usingDict(), ZSTD_compress_usingCDict()
+
+== ZSTD_decompress_usingDict size
+unpack a buffer, with a dictionary
+FUNCTION
+As ZSTD_decompressDCtx(), for data packed with a dictionary.
+INPUTS
+dctx - the context.
+dst - buffer for the data.
+dstCapacity - its size.
+src - one or more whole frames.
+srcSize - their exact length.
+dict - the same dictionary as for packing. With NULL, or fewer than 8 bytes,
+    none is used.
+dictSize - its length.
+RESULT
+size - length of the data, or an error: test it with ZSTD_isError().
+NOTES
+Prepares the dictionary each time. To use one many times, see
+ZSTD_createDDict().
+
+If the dictionary has no number, a wrong one is not always noticed.
+SEE ALSO
+ZSTD_compress_usingDict(), ZSTD_decompress_usingDDict()
+
+== ZSTD_createCDict cdict
+prepare a dictionary for packing
+FUNCTION
+Makes a ZSTD_CDict, a dictionary that is ready for use. Several tasks can use it
+at once.
+INPUTS
+dictBuffer - the dictionary. It is copied, so you can free it.
+dictSize - its length.
+compressionLevel - the level for all data packed with it.
+RESULT
+cdict - the prepared dictionary, or NULL if there is not enough memory or the
+    dictionary is damaged.
+SEE ALSO
+ZSTD_freeCDict(), ZSTD_compress_usingCDict(), ZSTD_CCtx_refCDict()
+
+== ZSTD_freeCDict result
+free a prepared dictionary for packing
+FUNCTION
+Frees a ZSTD_CDict. No context may still use it.
+INPUTS
+CDict - from ZSTD_createCDict(), or NULL.
+RESULT
+result - 0.
+SEE ALSO
+ZSTD_createCDict()
+
+== ZSTD_compress_usingCDict size
+pack a buffer, with a prepared dictionary
+FUNCTION
+As ZSTD_compress_usingDict(), but starts at once. The level is that of the
+dictionary, and the frame has no checksum.
+INPUTS
+cctx - the context.
+dst - buffer for the frame.
+dstCapacity - its size.
+src - the data.
+srcSize - its length.
+cdict - from ZSTD_createCDict().
+RESULT
+size - length of the frame, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_createCDict(), ZSTD_decompress_usingDDict()
+
+== ZSTD_createDDict ddict
+prepare a dictionary for unpacking
+FUNCTION
+Makes a ZSTD_DDict, a dictionary that is ready for use. Several tasks can use it
+at once.
+INPUTS
+dictBuffer - the dictionary. It is copied, so you can free it.
+dictSize - its length.
+RESULT
+ddict - the prepared dictionary, or NULL if there is not enough memory or the
+    dictionary is damaged.
+SEE ALSO
+ZSTD_freeDDict(), ZSTD_createDDict_byReference()
+
+== ZSTD_createDDict_byReference ddict
+prepare a dictionary for unpacking, without a copy
+FUNCTION
+As ZSTD_createDDict(), but uses your buffer instead of a copy.
+INPUTS
+dictBuffer - the dictionary. It must stay in memory, unchanged, until the
+    ZSTD_DDict is freed.
+dictSize - its length.
+RESULT
+ddict - the prepared dictionary, or NULL if there is not enough memory or the
+    dictionary is damaged.
+SEE ALSO
+ZSTD_createDDict(), ZSTD_freeDDict()
+
+== ZSTD_freeDDict result
+free a prepared dictionary for unpacking
+FUNCTION
+Frees a ZSTD_DDict. No context may still use it.
+INPUTS
+ddict - from ZSTD_createDDict() or ZSTD_createDDict_byReference(), or NULL.
+RESULT
+result - 0.
+SEE ALSO
+ZSTD_createDDict()
+
+== ZSTD_decompress_usingDDict size
+unpack a buffer, with a prepared dictionary
+FUNCTION
+As ZSTD_decompress_usingDict(), but starts at once. A dictionary set in the
+context is not used.
+INPUTS
+dctx - the context.
+dst - buffer for the data.
+dstCapacity - its size.
+src - one or more whole frames.
+srcSize - their exact length.
+ddict - from ZSTD_createDDict() or ZSTD_createDDict_byReference().
+RESULT
+size - length of the data, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_createDDict(), ZSTD_compress_usingCDict()
+
+== ZSTD_getDictID_fromDict id
+get a dictionary's number
+FUNCTION
+Reads the number of a dictionary in zstd's own format, such as "zstd --train"
+makes.
+INPUTS
+dict - the dictionary.
+dictSize - its length.
+RESULT
+id - the number. 0 if it has none: it is plain data, which also works as a
+    dictionary.
+SEE ALSO
+ZSTD_getDictID_fromFrame()
+
+== ZSTD_getDictID_fromCDict id
+get the number of a prepared dictionary
+FUNCTION
+As ZSTD_getDictID_fromDict(), for a ZSTD_CDict.
+INPUTS
+cdict - from ZSTD_createCDict().
+RESULT
+id - the number, or 0 if it has none.
+SEE ALSO
+ZSTD_getDictID_fromDict()
+
+== ZSTD_getDictID_fromDDict id
+get the number of a prepared dictionary
+FUNCTION
+As ZSTD_getDictID_fromDict(), for a ZSTD_DDict.
+INPUTS
+ddict - from ZSTD_createDDict() or ZSTD_createDDict_byReference().
+RESULT
+id - the number, or 0 if it has none.
+SEE ALSO
+ZSTD_getDictID_fromDict()
+
+== ZSTD_getDictID_fromFrame id
+find which dictionary a frame needs
+FUNCTION
+Reads the dictionary's number from the start of a frame.
+INPUTS
+src - the frame.
+srcSize - number of bytes there. 18 are always enough.
+RESULT
+id - the number. 0 if the frame needs no dictionary, does not say which, or is
+    not a frame. ZSTD_getFrameHeader() tells an error from the others.
+SEE ALSO
+ZSTD_getDictID_fromDict(), ZSTD_getFrameHeader()
+
+== ZSTD_CCtx_loadDictionary result
+give a context a dictionary for packing
+FUNCTION
+Copies a dictionary into the context. ZSTD_compress2() and streams use it for
+every frame, until another is set or the parameters are reset.
+INPUTS
+cctx - the context. It must not be in the middle of a frame.
+dict - the dictionary, or NULL for none from now on.
+dictSize - its length.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+NOTES
+Set the parameters first: they should not be changed once a dictionary is
+loaded.
+SEE ALSO
+ZSTD_CCtx_loadDictionary_advanced(), ZSTD_CCtx_refCDict(),
+ZSTD_DCtx_loadDictionary()
+
+== ZSTD_CCtx_loadDictionary_advanced result
+give a context a dictionary, with options
+FUNCTION
+As ZSTD_CCtx_loadDictionary(), with a choice of how to treat the dictionary.
+INPUTS
+cctx - the context. It must not be in the middle of a frame.
+dict - the dictionary, or NULL for none from now on.
+dictSize - its length.
+dictLoadMethod - ZSTD_dlm_byCopy: copy it. ZSTD_dlm_byRef: use your buffer, which
+    must then stay in memory, unchanged.
+dictContentType - ZSTD_dct_auto: see if it is in zstd's format.
+    ZSTD_dct_rawContent: take it as plain data. ZSTD_dct_fullDict: give an error
+    if it is not in zstd's format.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_CCtx_loadDictionary(), ZSTD_DCtx_loadDictionary_advanced()
+
+== ZSTD_CCtx_refCDict result
+give a context a prepared dictionary
+FUNCTION
+Makes ZSTD_compress2() and streams use a ZSTD_CDict for every frame, until
+another dictionary is set or the parameters are reset. The level and search
+parameters are then those of the dictionary.
+INPUTS
+cctx - the context. It must not be in the middle of a frame.
+cdict - from ZSTD_createCDict(). Don't free it while the context uses it. NULL
+    for none from now on.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_createCDict(), ZSTD_CCtx_loadDictionary()
+
+== ZSTD_CCtx_refPrefix result
+give a context a dictionary for one frame
+FUNCTION
+The next frame, and only that one, can refer to this data. This makes a small
+update of a file, for example: use the old version as the prefix and pack the
+new one.
+INPUTS
+cctx - the context. It must not be in the middle of a frame.
+prefix - the data, or NULL for none. It is not copied: keep it in memory,
+    unchanged, until the frame is done.
+prefixSize - its length.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+NOTES
+This forgets any other dictionary. For large files, ZSTD_c_windowLog must be
+large enough for all of the new version.
+SEE ALSO
+ZSTD_DCtx_refPrefix(), ZSTD_CCtx_loadDictionary()
+
+== ZSTD_DCtx_loadDictionary result
+give a context a dictionary for unpacking
+FUNCTION
+Copies a dictionary into the context. ZSTD_decompressDCtx() and streams use it
+for every frame, until another is set or the parameters are reset.
+INPUTS
+dctx - the context. It must not be in the middle of a frame.
+dict - the dictionary, or NULL for none from now on.
+dictSize - its length.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+NOTES
+ZSTD_initDStream() forgets the dictionary: call it before this function, not
+after.
+SEE ALSO
+ZSTD_DCtx_loadDictionary_advanced(), ZSTD_DCtx_refDDict(),
+ZSTD_CCtx_loadDictionary()
+
+== ZSTD_DCtx_loadDictionary_advanced result
+give a context a dictionary, with options
+FUNCTION
+As ZSTD_DCtx_loadDictionary(), with a choice of how to treat the dictionary.
+INPUTS
+dctx - the context. It must not be in the middle of a frame.
+dict - the dictionary, or NULL for none from now on.
+dictSize - its length.
+dictLoadMethod, dictContentType - see ZSTD_CCtx_loadDictionary_advanced().
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_DCtx_loadDictionary(), ZSTD_CCtx_loadDictionary_advanced()
+
+== ZSTD_DCtx_refDDict result
+give a context a prepared dictionary
+FUNCTION
+Makes ZSTD_decompressDCtx() and streams use a ZSTD_DDict for every frame, until
+another dictionary is set or the parameters are reset.
+INPUTS
+dctx - the context. It must not be in the middle of a frame.
+ddict - from ZSTD_createDDict() or ZSTD_createDDict_byReference(). Don't free it
+    while the context uses it. NULL for none from now on.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+SEE ALSO
+ZSTD_createDDict(), ZSTD_DCtx_loadDictionary()
+
+== ZSTD_DCtx_refPrefix result
+give a context a dictionary for one use
+FUNCTION
+For a frame packed with ZSTD_CCtx_refPrefix(). The next call of
+ZSTD_decompressDCtx(), or the next frame of a stream, uses this data, and then
+it is forgotten.
+INPUTS
+dctx - the context. It must not be in the middle of a frame.
+prefix - the same data as for packing, or NULL for none. It is not copied: keep
+    it in memory, unchanged, until the frame is done.
+prefixSize - its length.
+RESULT
+result - 0, or an error: test it with ZSTD_isError().
+NOTES
+This forgets any other dictionary. ZSTD_initDStream() forgets the prefix: call it
+before this function, not after.
+SEE ALSO
+ZSTD_CCtx_refPrefix()
+
+== ZSTD_sizeof_CCtx size
+get the memory a context uses
+FUNCTION
+Returns how much memory the context uses now. This changes as it is used.
+INPUTS
+cctx - the context, or NULL.
+RESULT
+size - bytes, or 0 for NULL.
+SEE ALSO
+ZSTD_createCCtx(), --levels-and-memory--
+
+== ZSTD_sizeof_DCtx size
+get the memory a context uses
+FUNCTION
+Returns how much memory the context uses now. This changes as it is used.
+INPUTS
+dctx - the context, or NULL.
+RESULT
+size - bytes, or 0 for NULL.
+SEE ALSO
+ZSTD_createDCtx(), --levels-and-memory--
+
+== ZSTD_sizeof_CStream size
+get the memory a stream uses
+FUNCTION
+The same as ZSTD_sizeof_CCtx().
+INPUTS
+zcs - the stream, or NULL.
+RESULT
+size - bytes, or 0 for NULL.
+SEE ALSO
+ZSTD_sizeof_CCtx()
+
+== ZSTD_sizeof_DStream size
+get the memory a stream uses
+FUNCTION
+The same as ZSTD_sizeof_DCtx().
+INPUTS
+zds - the stream, or NULL.
+RESULT
+size - bytes, or 0 for NULL.
+SEE ALSO
+ZSTD_sizeof_DCtx()
+
+== ZSTD_sizeof_CDict size
+get the memory a prepared dictionary uses
+FUNCTION
+Returns how much memory a ZSTD_CDict uses.
+INPUTS
+cdict - the dictionary, or NULL.
+RESULT
+size - bytes, or 0 for NULL.
+SEE ALSO
+ZSTD_createCDict()
+
+== ZSTD_sizeof_DDict size
+get the memory a prepared dictionary uses
+FUNCTION
+Returns how much memory a ZSTD_DDict uses. A dictionary that it only refers to
+is not counted.
+INPUTS
+ddict - the dictionary, or NULL.
+RESULT
+size - bytes, or 0 for NULL.
+SEE ALSO
+ZSTD_createDDict()

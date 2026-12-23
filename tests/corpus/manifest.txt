@@ -1,0 +1,66 @@
+# Made by tools/make_corpus.py. README.md describes the lines.
+dict corpus/trained.dict 20261223
+plain corpus/empty.bin 0 00000000
+plain corpus/one.bin 1 d3d99e8b
+plain corpus/short.bin 24 6d2791fd
+plain corpus/zeros.bin 70000 a6a9c8dc
+plain corpus/noise.bin 3000 3a2fe7a5
+plain corpus/text.bin 40000 1fb431e3
+plain corpus/mixed.bin 109000 f4b52c8a
+frame corpus/empty.zst corpus/empty.bin
+frame corpus/one.zst corpus/one.bin
+frame corpus/short.zst corpus/short.bin
+frame corpus/zeros.zst corpus/zeros.bin
+frame corpus/noise.zst corpus/noise.bin
+frame corpus/text-fast5.zst corpus/text.bin
+frame corpus/text-1.zst corpus/text.bin
+frame corpus/text-3.zst corpus/text.bin
+frame corpus/text-9.zst corpus/text.bin
+frame corpus/text-19.zst corpus/text.bin
+frame corpus/mixed-fast5.zst corpus/mixed.bin
+frame corpus/mixed-1.zst corpus/mixed.bin
+frame corpus/mixed-3.zst corpus/mixed.bin
+frame corpus/mixed-9.zst corpus/mixed.bin
+frame corpus/mixed-19.zst corpus/mixed.bin
+frame corpus/mixed-22.zst corpus/mixed.bin
+frame corpus/mixed-long.zst corpus/mixed.bin
+frame corpus/mixed-w10.zst corpus/mixed.bin
+frame corpus/mixed-small.zst corpus/mixed.bin
+frame corpus/text-frames.zst corpus/text.bin
+frame corpus/hand-raw.zst corpus/short.bin
+frame corpus/hand-blocks.zst corpus/short.bin
+frame corpus/hand-size8.zst corpus/short.bin
+frame corpus/hand-rle.zst corpus/zeros.bin
+badframe corpus/bad-magic.zst 80000 10
+badframe corpus/bad-old-format.zst 80000 10
+badframe corpus/bad-reserved-bit.zst 80000 14
+badframe corpus/bad-content-size.zst 80000 20
+badframe corpus/bad-block-type.zst 80000 20
+badframe corpus/bad-block-data.zst 80000
+badframe corpus/bad-content-check.zst 80000 22
+badframe corpus/bad-cut-header.zst 80000 72
+badframe corpus/bad-cut-block.zst 80000 72
+badframe corpus/bad-cut-end.zst 80000
+badframe corpus/bad-more-after-end.zst 80000 72
+badframe corpus/bad-output-full.zst 39999 70
+badframe corpus/bad-block-too-big.zst 4000 20
+badframe corpus/bad-skippable-cut.zst 80000 72
+badstream corpus/bad-window-huge.zst 100 16
+dict corpus/plain.dict 0
+dictframe corpus/dict-plain-1.zst corpus/text.bin
+dictframe corpus/dict-plain-19.zst corpus/text.bin
+dict corpus/trained.dict 20261223
+dictframe corpus/dict-trained-1.zst corpus/text.bin
+dictframe corpus/dict-trained-19.zst corpus/text.bin
+badframe corpus/bad-needs-dict.zst 80000 32
+xpk corpus/mixed.xpk corpus/mixed.bin
+xpk corpus/mixed-chunks.xpk corpus/mixed.bin
+xpk corpus/noise.xpk corpus/noise.bin
+xpk corpus/text.xpk corpus/text.bin
+badxpk corpus/bad-file-header.xpk 40000 5
+badxpk corpus/bad-chunk-header.xpk 40000 5
+badxpk corpus/bad-data.xpk 40000 5
+badxpk corpus/bad-frame-magic.xpk 40000 14
+badxpk corpus/bad-frame-size.xpk 40000 14
+badxpk corpus/bad-block.xpk 40000 14
+<corpus/packed.txt

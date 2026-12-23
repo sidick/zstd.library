@@ -13,9 +13,10 @@ HEADERS  = $(wildcard upstream/*.h upstream/*/*.h core/*.h)
 OBJS     = $(UPSTREAM:upstream/%.c=$(B)/%.o) $(B)/zstdcore.o
 
 .PHONY: test asan clean
-test: $(B)/test_core $(B)/host_client
+test: $(B)/test_core $(B)/host_client $(B)/test_corpus
 	$(B)/test_core
 	$(B)/host_client
+	$(B)/test_corpus tests/
 # In a directory of its own, so that it does not mix with the normal build.
 asan:
 	$(MAKE) test B=build/asan-$(shell uname -s) CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
@@ -31,5 +32,7 @@ $(B)/test_core: tests/test_core.c $(OBJS) $(HEADERS)
 	$(CC) $(CFLAGS) -o $@ $< $(OBJS)
 $(B)/host_client: tests/test_library.c $(OBJS) $(HEADERS)
 	$(CC) $(CFLAGS) -DZSTD_DISABLE_DEPRECATE_WARNINGS -o $@ $< $(OBJS)
+$(B)/test_corpus: tests/test_corpus.c $(OBJS) $(HEADERS)
+	$(CC) $(CFLAGS) -o $@ $< $(OBJS)
 clean:
 	rm -rf build

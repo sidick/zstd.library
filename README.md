@@ -11,12 +11,18 @@ so far is in emulators: **it has not run on a real Amiga**.
 It is slower and needs more memory than `lz4.library`, but packs much better. It
 leaves out multithreading, the experimental functions, dictionary training and
 the formats from before zstd 1.0. The library's version number is its own,
-starting at 1.0; the zstd version is in the ID string.
+starting at 1.0; the zstd version is in the ID string. The build makes an
+autodoc, `build/gen/zstd.doc`, from `library/sfd/zstd_lib.sfd` and
+`autodocs/zstd.txt`.
+
+Packed data is the same, byte for byte, on every CPU, including a modern host.
 
 ## XPK
 
 `xpkZSTD.library` is an XPK packer that uses `zstd.library`, for any program that
-supports XPK. Its ID is `ZSTD`, and each chunk is an ordinary zstd frame.
+supports XPK. It goes in `LIBS:compressors/` and needs `zstd.library`. Its ID is
+`ZSTD`. Each packed XPK chunk is one ordinary zstd frame, without zstd's own
+checksum, as XPK has one. Chunks are independent of each other.
 
 | Mode | zstd level | Space saved | Packing, KB/s | Unpacking, KB/s | Memory to pack |
 |---|---:|---:|---:|---:|---:|
@@ -29,7 +35,7 @@ supports XPK. Its ID is `ZSTD`, and each chunk is an ordinary zstd frame.
 
 Space saved is for the Canterbury corpus in 128 KB chunks. The speeds are
 estimates for a 50 MHz 68060, from an emulator with a real card's memory times;
-other emulation gives about half of them. Unpacking takes 94 KB.
+Copperline gives a third to a half of them. Unpacking takes 94 KB.
 
 ## Building
 
@@ -39,8 +45,17 @@ other emulation gives about half of them. Unpacking takes 94 KB.
     tools/amiga-make test              # 68000 build and tests, in a container
     tools/amiga-make CPU=68020 test    # 68020 and up
 
-The Amiga build needs Docker. The libraries end up in `build/amiga-68000` and
+The Amiga build needs Docker, and `fetch-xpk.sh` needs `lha`. The libraries end up in `build/amiga-68000` and
 `build/amiga-68020`. The 68020 one does not open on anything older.
+
+    tools/amiga-make test-dist         # build/dist/zstd_library.lha, tested
+
+The release archive has both builds. The tests include the fixed files in
+`tests/corpus`: good and damaged frames and XPK files, and what packing must give.
+
+## Speed
+
+See `docs/benchmarks.md`. Every figure is from an emulator.
 
 ## Licence
 

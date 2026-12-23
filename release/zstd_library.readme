@@ -1,0 +1,38 @@
+Short:        Zstandard 1.6.0 library and XPK packer
+Author:       simond@irrelevant.org (Simon Dick), Meta Platforms
+Uploader:     simond@irrelevant.org (Simon Dick)
+Type:         util/libs
+Version:      1.0
+Architecture: m68k-amigaos >= 2.0
+Distribution: Aminet
+
+Zstandard (zstd) packs much better than LZ4 and still unpacks quickly. This
+is zstd 1.6.0 as zstd.library, a shared library, with xpkZSTD.library, an XPK
+packer that uses it.
+
+- Programs use zstd's standard C functions, all 71 of its stable API: single
+  calls, streaming (.zst files) and dictionaries. The archive has headers and
+  an autodoc.
+- XPK programs get a packer called ZSTD, with modes from 0 (fast) to 100
+  (small).
+- zstd's code is exactly as published. No FPU is needed, and a 4 KB stack is
+  enough.
+
+It is heavy work for a slow Amiga, and suits a 68040, a 68060 or a PiStorm
+(which has not been tried). Packing needs 0.5 to 2.8 MB of memory for the
+XPK modes, and unpacking 94 KB, besides 0.6 MB for the library.
+
+There are two builds: Libs-68000 for any Amiga, and Libs-68020, which is
+faster, for a 68020 or better, the 68060 included. README.txt says how to
+install them.
+
+Not tested on a real Amiga yet: all testing and every speed given is from
+emulators (volamos and Copperline). zstd.library has also run on the 3.2 ROM
+under emulation; Kickstart 2.0 is the intended minimum but has not been
+tried. Reports from real machines are welcome.
+
+xpkZSTD.library needs zstd.library and xpkmaster.library (the XPK user
+package on Aminet).
+
+The licence is BSD 2-Clause for this library, and BSD for zstd.
+Source: https://github.com/sidick/zstd.library
