@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # The image tools/crosstools uses. Keep the two in step.
-    container: amigadev/crosstools:m68k-amigaos@sha256:d380691c6d2863f8b718b45945554f327d4a361dce9a98fb7df6b11e5e370b4d
+    container: amigadev/crosstools:m68k-amigaos@sha256:5c4d730fb143b991a480daeccb78665769b036d28d73ff989c304b0cb8729373
     env:
       VOLAMOS: volamos-v0.28.0-x86_64-unknown-linux-musl
       VOLAMOS_URL: https://github.com/sidick/volamos/releases/download/v0.28.0
